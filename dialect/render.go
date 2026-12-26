@@ -613,7 +613,7 @@ func (r *renderer) node(e qb.Expr) {
 	case qb.Case:
 		result := r.expr
 
-		if r.s.ValueType != nil && onlyValues(e) {
+		if r.s.ValueType != nil && valuer.OnlyParams(e) {
 			result = r.typedValue
 		}
 
@@ -656,7 +656,7 @@ func (r *renderer) node(e qb.Expr) {
 
 		r.write(e.Collation)
 	case qb.Cast:
-		if e.Enum && r.s.NoEnumTypes {
+		if e.Enum && r.s.NoEnumTypes || e.Untyped && r.valueType(e.Value) == "" {
 			r.expr(e.Value)
 
 			return
@@ -696,33 +696,24 @@ func (r *renderer) node(e qb.Expr) {
 	}
 }
 
-// onlyValues reports whether every result of a CASE is a bound value, so that
-// none gives the CASE a type.
-func onlyValues(c qb.Case) bool {
-	for _, w := range c.Whens {
-		if _, ok := qb.ParamOf(w.Then); !ok {
-			return false
-		}
-	}
-
-	if c.Else == nil {
-		return true
-	}
-
-	_, ok := qb.ParamOf(c.Else)
-
-	return ok
-}
-
 // typedValue writes a bound value with a cast to its type, if it needs one.
 func (r *renderer) typedValue(e qb.Expr) {
-	if p, ok := qb.ParamOf(e); ok {
-		if name := r.s.ValueType(p.Value); name != "" {
-			e = qb.Cast{Value: e, Type: name}
-		}
+	if name := r.valueType(e); name != "" {
+		e = qb.Cast{Value: e, Type: name}
 	}
 
 	r.expr(e)
+}
+
+// valueType returns the type that Syntax.ValueType gives a bound value, or "" if
+// it needs none or e is not one.
+func (r *renderer) valueType(e qb.Expr) string {
+	p, ok := qb.ParamOf(e)
+	if !ok || r.s.ValueType == nil {
+		return ""
+	}
+
+	return r.s.ValueType(p.Value)
 }
 
 func (r *renderer) function(f qb.Func) {

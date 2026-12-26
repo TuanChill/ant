@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 	"github.com/skudra-go/ant/schema"
 )
@@ -105,6 +106,10 @@ func (parts) ColumnType(d *schema.Dialect, t reflect.Type, f schema.Facets) (str
 func valueType(v any) string {
 	if secret, ok := v.(qb.Secret); ok {
 		v = secret.V
+	}
+
+	if day, ok := v.(valuer.Day); ok {
+		v = day.V
 	}
 
 	t := reflect.TypeOf(v)
