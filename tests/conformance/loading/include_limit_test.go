@@ -82,6 +82,38 @@ type VenueDB struct {
 	Encores ant.Table[Encore]
 }
 
+// createVenueTables makes the tables of VenueDB, with keys that the test sets.
+func createVenueTables(t *testing.T, target testdb.Target) {
+	t.Helper()
+
+	for _, ddl := range []string{
+		`CREATE TABLE conf_venues (id BIGINT PRIMARY KEY, name VARCHAR(20) NOT NULL)`,
+		`CREATE TABLE conf_acts (id BIGINT PRIMARY KEY, name VARCHAR(20) NOT NULL)`,
+		`CREATE TABLE conf_venue_acts (venue_id BIGINT NOT NULL, act_id BIGINT NOT NULL,
+			PRIMARY KEY (venue_id, act_id))`,
+		`CREATE TABLE conf_stages (id BIGINT PRIMARY KEY, venue_id BIGINT NOT NULL)`,
+		`CREATE TABLE conf_gigs (id BIGINT PRIMARY KEY, stage_id BIGINT NOT NULL,
+			title VARCHAR(20) NOT NULL)`,
+		`CREATE TABLE conf_encores (stage_id BIGINT NOT NULL, title VARCHAR(20) NOT NULL)`,
+	} {
+		_, err := target.DB.ExecContext(t.Context(), ddl)
+		require.NoError(t, err)
+	}
+
+	t.Cleanup(func() {
+		for _, table := range []string{
+			"conf_encores",
+			"conf_gigs",
+			"conf_stages",
+			"conf_venue_acts",
+			"conf_acts",
+			"conf_venues",
+		} {
+			_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE "+table)
+		}
+	})
+}
+
 // Limit and Offset in an Include apply to each parent, also when the relation
 // goes through a join table or a table in between, where one related row can
 // belong to several parents and be inside the limit of some only.
@@ -89,32 +121,7 @@ func TestConformanceIncludeLimitThroughATable(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
 
-		for _, ddl := range []string{
-			`CREATE TABLE conf_venues (id BIGINT PRIMARY KEY, name VARCHAR(20) NOT NULL)`,
-			`CREATE TABLE conf_acts (id BIGINT PRIMARY KEY, name VARCHAR(20) NOT NULL)`,
-			`CREATE TABLE conf_venue_acts (venue_id BIGINT NOT NULL, act_id BIGINT NOT NULL,
-				PRIMARY KEY (venue_id, act_id))`,
-			`CREATE TABLE conf_stages (id BIGINT PRIMARY KEY, venue_id BIGINT NOT NULL)`,
-			`CREATE TABLE conf_gigs (id BIGINT PRIMARY KEY, stage_id BIGINT NOT NULL,
-				title VARCHAR(20) NOT NULL)`,
-			`CREATE TABLE conf_encores (stage_id BIGINT NOT NULL, title VARCHAR(20) NOT NULL)`,
-		} {
-			_, err := target.DB.ExecContext(ctx, ddl)
-			require.NoError(t, err)
-		}
-
-		t.Cleanup(func() {
-			for _, table := range []string{
-				"conf_encores",
-				"conf_gigs",
-				"conf_stages",
-				"conf_venue_acts",
-				"conf_acts",
-				"conf_venues",
-			} {
-				_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE "+table)
-			}
-		})
+		createVenueTables(t, target)
 
 		db, err := ant.Open[VenueDB](ctx, target.Dialect, target.DSN)
 		require.NoError(t, err)

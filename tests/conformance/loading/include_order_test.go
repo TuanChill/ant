@@ -36,10 +36,11 @@ func TestConformanceIncludeOrderPastOneBatch(t *testing.T) {
 
 		ctx := t.Context()
 
+		createVenueTables(t, target)
+
 		seed, err := ant.Open[VenueDB](ctx, target.Dialect, target.DSN)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = seed.Close() })
-		require.NoError(t, seed.EnsureCreated(ctx))
 
 		var (
 			acts    []*Act

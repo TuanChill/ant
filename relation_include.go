@@ -699,22 +699,39 @@ func distinct(parents []unsafe.Pointer) []unsafe.Pointer {
 	})
 }
 
+// rowOwners tells whose the related rows of an Include are.
+type rowOwners struct {
+	groups *parentKeys
+	// field is the field of a row that says whose it is.
+	field *meta.Field
+	// rows holds the parents of each row, where the key alone doesn't tell them.
+	rows [][]int32
+}
+
+// of returns the parents of row, the i-th one read.
+func (o rowOwners) of(i int, row unsafe.Pointer) []int32 {
+	if o.rows != nil {
+		return o.rows[i]
+	}
+
+	return o.groups.of(o.field, row)
+}
+
 // fetchChildren returns the related rows of the parents in groups, each parent's
-// in the order sub asks for, and the parents of each row.
+// in the order sub asks for, and whose they are.
 func fetchChildren[R any](
 	ctx context.Context,
 	r *meta.Relation,
 	link meta.Link,
 	sub *Query[R],
 	groups *parentKeys,
-) ([]*R, [][]int32, error) {
-	// The field of a row that says whose it is.
-	field := link.Foreign
+) ([]*R, rowOwners, error) {
+	owners := rowOwners{groups: groups, field: link.Foreign}
 
 	if r.Pivot != nil {
 		links, err := loadPivot(ctx, sub, r, link, groups)
 		if err != nil {
-			return nil, nil, err
+			return nil, owners, err
 		}
 
 		// The join table's query applied them, for each parent.
@@ -722,24 +739,18 @@ func fetchChildren[R any](
 		sub.limit, sub.offset = nil, nil
 
 		if len(sub.order) > 0 && len(links.keys) > loadSize(sub.state.dialect) {
-			return fetchOrdered(ctx, sub, links, groups)
+			children, rows, err := fetchOrdered(ctx, sub, links, groups)
+			owners.rows = rows
+
+			return children, owners, err
 		}
 
-		groups, field = links.parentKeys, links.field
+		owners.groups, owners.field = links.parentKeys, links.field
 	}
 
-	children, err := fetchRelated(ctx, sub, field, groups.keys)
-	if err != nil {
-		return nil, nil, err
-	}
+	children, err := fetchRelated(ctx, sub, owners.field, owners.groups.keys)
 
-	owners := make([][]int32, len(children))
-
-	for i, child := range children {
-		owners[i] = groups.of(field, unsafe.Pointer(child))
-	}
-
-	return children, owners, nil
+	return children, owners, err
 }
 
 // loadMany fills a one-to-many relation. Each parent's slice is built apart and
@@ -758,10 +769,13 @@ func loadMany[R any](
 	q := sub.next()
 	q.inSlice = true
 
-	children, owners, err := fetchChildren(ctx, r, link, q, groups)
+	children, whose, err := fetchChildren(ctx, r, link, q, groups)
 	if err != nil {
 		return err
 	}
+
+	// The parents of each row, found once.
+	owners := make([][]int32, len(children))
 
 	// The rows are counted for each parent first, so that each slice is cut to
 	// its size from a block, not grown one row at a time: growing costs an
@@ -771,7 +785,8 @@ func loadMany[R any](
 	counts := make([]int, len(parents))
 	total := 0
 
-	for i := range children {
+	for i, child := range children {
+		owners[i] = whose.of(i, unsafe.Pointer(child))
 		total += len(owners[i])
 
 		for _, p := range owners[i] {
@@ -939,7 +954,7 @@ func loadOne[R any](
 	loaded := make([]*R, len(eligible))
 
 	for i, child := range children {
-		for _, p := range owners[i] {
+		for _, p := range owners.of(i, unsafe.Pointer(child)) {
 			if loaded[p] == nil {
 				loaded[p] = child
 			}
