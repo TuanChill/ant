@@ -437,6 +437,8 @@ func fetchOrdered[R any](
 			out = append(out, row)
 			owners = append(owners, of)
 		}
+
+		ctx = sub.state.ownRead(ctx)
 	}
 
 	return out, owners, nil
