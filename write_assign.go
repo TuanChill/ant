@@ -3,6 +3,7 @@ package ant
 import (
 	"math"
 	"reflect"
+	"regexp"
 	"slices"
 	"unsafe"
 
@@ -156,22 +157,40 @@ func SetExpr[V any](field *V, value Expr[V]) Assignment {
 }
 
 // caseInto returns node as it is written to f, with the bound values of a CASE
-// marked and cast as the type of f needs.
+// marked and cast as the type of f needs. A cast to the type of the value would
+// convert it once more on the way in: a timestamptz goes into a timestamp or a
+// date by the session's time zone, so the row got another time (#768).
 func caseInto(f *meta.Field, node qb.Expr) qb.Expr {
-	return castCase(daysInCase(node, f), f)
+	return castCase(daysInCase(node, f), f.Storage.Enum, plainType(f.Storage.Type))
 }
 
-// castCase casts the bound values of a CASE that is written to f to the type f
-// declares. A cast to the type of the value would convert it once more on the
-// way in: a timestamptz goes into a timestamp or a date by the session's time
-// zone, so the row got another time (#768).
-func castCase(node qb.Expr, f *meta.Field) qb.Expr {
-	if f.Storage.Enum != nil {
-		return castCaseIntoEnum(node, f.Storage.Enum)
+// precision is the length or precision of a type, as in numeric(10,2).
+var precision = regexp.MustCompile(`\s*\([^)]*\)`)
+
+// caseBeside is caseInto for a CASE that is compared with f. The cast leaves the
+// precision of the type out, as PostgreSQL does for a lone value beside a column:
+// a value rounded to it could match a row it does not equal.
+func caseBeside(f *meta.Field, node qb.Expr) qb.Expr {
+	if _, ok := node.(qb.Case); !ok {
+		return node
+	}
+
+	return castCase(
+		daysInCase(node, f),
+		f.Storage.Enum,
+		precision.ReplaceAllString(plainType(f.Storage.Type), ""),
+	)
+}
+
+// castCase casts the bound values of a CASE to an enum, or else to typ, unless
+// that is empty.
+func castCase(node qb.Expr, enum *meta.Enum, typ string) qb.Expr {
+	if enum != nil {
+		return castCaseIntoEnum(node, enum)
 	}
 
 	c, ok := node.(qb.Case)
-	if !ok || f.Storage.Type == "" {
+	if !ok || typ == "" {
 		return node
 	}
 
@@ -179,10 +198,10 @@ func castCase(node qb.Expr, f *meta.Field) qb.Expr {
 
 	cast := func(e qb.Expr) qb.Expr {
 		if _, isParam := qb.ParamOf(e); isParam && untyped {
-			return qb.Cast{Value: e, Type: plainType(f.Storage.Type), Untyped: true}
+			return qb.Cast{Value: e, Type: typ, Untyped: true}
 		}
 
-		return castCase(e, f)
+		return castCase(e, nil, typ)
 	}
 
 	out := qb.Case{Whens: make([]qb.When, len(c.Whens)), Else: cast(c.Else)}
